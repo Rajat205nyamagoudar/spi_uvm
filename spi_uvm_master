@@ -1,0 +1,130 @@
+
+module  spi_master(
+  input clk,rst,wr,miso,op_done,ready,
+  input [7:0]din,addr,
+  output reg mosi,cs,done,err,
+  output  [7:0]dout
+);
+  integer count=0;
+  reg [16:0] din_reg;//8 bit of data,8 bit of addr,1 bit of mode
+  reg [7:0] dout_reg;
+  typedef enum bit [2:0]{idle=0,load=1,check_op=2,send_data=3,send_addr=4,error=5,read_data=6,check_ready=7}state_type;
+  state_type state=idle;
+
+  always@(posedge clk)begin
+    if(rst)begin
+      state<=idle;
+      count<=0;
+      mosi<=0;
+      cs<=1;
+      done<=0;
+      err<=0;
+      dout_reg<=0;
+      
+    end
+    else begin
+      
+      case(state)
+      idle:begin
+        count<=0;
+        mosi<=0;
+        cs<=1;
+      state<=load;
+        done<=0;
+        err<=0;
+      end
+        load:begin
+          din_reg<={din,addr,wr};
+          cs<=1;
+          state<=check_op;
+        end
+        check_op:begin
+          if(wr && addr<32)begin
+            state<=send_data;
+            cs<=1'b0;
+          end
+          else if(!wr && addr<32)begin
+            state<=send_addr;
+            cs<=0;
+          end
+          else 
+            begin
+              state<=error;
+              cs<=1;
+            end
+            end
+        send_data:begin
+          if(count<=16)begin
+            count<=count+1;
+            mosi<=din_reg[count];
+            state<=send_data;
+          end
+          else begin
+            cs<=1;
+            mosi<=0;
+            if(op_done)begin
+              done<=1;
+              count<=0;
+              state<=idle;
+              end
+            else begin
+              state<=send_data;
+            end
+            end
+            end
+        send_addr:begin
+          if(count<=8)begin
+            mosi<=din_reg[count];
+            count<=count+1;
+          end
+          else begin
+            count<=0;
+            state<=check_ready;
+            mosi<=0;
+          end
+        end
+        check_ready:begin
+          if(ready)begin
+            state<=read_data;
+          end
+          else begin
+            state<=check_ready;
+          end
+          end
+        read_data:begin
+          if(count<=7)begin
+            count<=count+1;
+            dout_reg[count]<=miso;
+            state<=read_data;
+          end
+          else begin
+          count<=0;
+            state<=idle;done<=1;cs<=1;
+            end
+        end
+        
+        error:begin
+          done<=1;
+          state<=idle;err<=1;
+        end
+        default:begin
+          state<=idle;count<=0;
+        end
+        endcase
+        
+      end
+     
+  end
+  
+   assign dout=dout_reg;
+  
+endmodule
+
+
+module top(
+  input clk,rst,wr,input [7:0]din,input [7:0]addr,output done,output [7:0]dout,output err
+);
+  wire wiremosi,wirecs,wireready,wireopdone,wiremiso;
+ 
+  spi_master spim(.clk(clk),.rst(rst),.wr(wr),.addr(addr),.din(din),.mosi(wiremosi),.cs(wirecs),.ready(wireready),.miso(wiremiso),.op_done(wireopdone),.done(done),.dout(dout),.err(err));
+endmodule
