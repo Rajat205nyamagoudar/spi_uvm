@@ -1,0 +1,112 @@
+// FIX 1: the ports are wrong. The master's mosi is an INPUT to the slave and miso is
+// the slave's OUTPUT, and cs is missing. Write the header as:
+// module spi_mem(
+//   input clk, rst, mosi, cs,
+//   output reg miso, ready, op_done
+// );
+module spi_mem(
+input clk,rst,mosi,cs,output reg ready,miso,op_done
+);
+  // FIX 2: the backtick is wrong. Use an apostrophe: '{default:0}
+  reg [7:0]mem[31:0]='{default:0};
+  reg [15:0]datain;   // [7:0] = addr, [15:8] = data (the master sends addr first, then data)
+  reg [7:0]dataout;
+  integer count=0;
+  // FIX 3: "store,=2" has a stray comma. Write "store=2". Also add a new state
+  // "wait_cs=5" (see FIX 11):
+  // typedef enum bit [2:0]{idle=0,detect=1,store=2,read_addr=3,send_data=4,wait_cs=5}state_type;
+  typedef enum bit [2:0]{idle=0,detect=1,store=2,read_addr=3,send_data=4}state_type;
+  state_type state=idle;
+  always @(posedge clk)begin
+    if(rst)begin
+      state<=idle;
+      miso<=0;      // FIX 4: change to miso<=0; (mosi is now an input)
+      count<=0;
+      ready<=0;
+      op_done<=0;
+    end
+    else begin
+      // FIX 5: no "begin" after case(state). A case ends with endcase only.
+      case(state)
+        idle:begin
+        count<=0;
+          datain<=0;
+          ready<=0;
+          op_done<=0;
+          miso<=0;  // FIX 4: miso<=0;
+          if(!cs)begin
+            state<=detect;
+          end
+          else begin
+            state<=idle;
+          end
+        end
+        detect:begin
+          // FIX 6: the first bit the master sends is the wr bit, and it comes on mosi,
+          // not miso. Use: if(mosi)  (1 = write, 0 = read)
+          if(mosi)begin
+            state<=store;
+          end
+            else begin
+              state<=read_addr;
+            end
+        end
+        store:begin
+          if(count<=15)begin
+            count<=count+1;
+            // FIX 7: "datain[15:0]<=mosi" overwrites all 16 bits every cycle.
+            // Store one bit per cycle: datain[count]<=mosi;
+            datain[count]<=mosi;
+            state<=store;
+          end
+          else begin
+            // FIX 8: mem has only 32 entries, so use the 5-bit index datain[4:0].
+            mem[datain[4:0]]<=datain[15:8];
+            state<=idle;
+            count<=0;
+            op_done<=1;
+          end
+          end
+        read_addr:begin
+          if(count<=7)begin
+            // FIX 9: use non-blocking "count<=count+1;". Blocking "=" in a clocked block
+            // makes datain[count] use the new count, so the bits land one place off.
+            count<=count+1;
+            // FIX 6: sample mosi, not miso.
+            datain[count]<=mosi;
+            state<=read_addr;
+          end
+          else begin
+            // FIX 10: "dout" does not exist here. Use dataout<=mem[datain[4:0]];
+            dataout<=mem[datain[4:0]];
+            count<=0;
+            ready<=1;
+            state<=send_data;
+          end
+        end
+        send_data:begin
+          ready<=0;
+          if (count<=7)begin
+            count<=count+1;
+            miso<=dataout[count];   // FIX 4: miso<=dataout[count];
+            state<=send_data;
+          end 
+          else begin
+            miso<=0;
+            if(cs)begin
+              count<=0;
+              
+              
+            state<=idle;
+            
+            end
+          end
+        end
+        default:state<=idle;
+        endcase
+      end
+        end
+        endmodule
+
+
+  
