@@ -1,0 +1,410 @@
+`include "uvm_macros.svh"
+import uvm_pkg::*;
+
+//////////////////////// INTERFACE (from the course design code) ////////////////////////
+interface spi_i;
+  logic clk, rst, wr, done, err;
+  logic [7:0] addr, din, dout;
+endinterface
+
+
+class spi_config extends uvm_object;
+  `uvm_object_utils(spi_config)
+  uvm_active_passive_enum is_active = UVM_ACTIVE;
+  function new(string name = "spi_config");
+    super.new(name);
+  endfunction
+endclass
+
+//////////////////////// TRANSACTION ////////////////////////
+typedef enum bit [2:0] {readd = 0, writed = 1, rstdut = 2, writeerr = 3, readerr = 4} oper_mode;
+
+class transaction extends uvm_sequence_item;
+  rand oper_mode op;
+       logic wr;
+       logic rst;
+  randc logic [7:0] addr;
+  rand logic [7:0] din;
+       logic [7:0] dout;
+       logic done;
+       logic err;
+
+  `uvm_object_utils_begin(transaction)
+    `uvm_field_int (wr,   UVM_ALL_ON)
+    `uvm_field_int (rst,  UVM_ALL_ON)
+    `uvm_field_int (addr, UVM_ALL_ON)
+    `uvm_field_int (din,  UVM_ALL_ON)
+    `uvm_field_int (dout, UVM_ALL_ON)
+    `uvm_field_int (done, UVM_ALL_ON)
+    `uvm_field_int (err,  UVM_ALL_ON)
+    `uvm_field_enum(oper_mode, op, UVM_DEFAULT)
+  `uvm_object_utils_end
+
+  constraint addr_c     { addr <= 10; }
+  constraint addr_c_err { addr > 31; }
+
+  function new(string name = "transaction");
+    super.new(name);
+  endfunction
+endclass
+
+//////////////////////// SEQUENCES ////////////////////////
+class write_data extends uvm_sequence#(transaction);
+  `uvm_object_utils(write_data)
+  transaction tr;
+  function new(string name = "write_data"); super.new(name); endfunction
+  virtual task body();
+    repeat(15) begin
+      tr = transaction::type_id::create("tr");
+      tr.addr_c.constraint_mode(1);
+      tr.addr_c_err.constraint_mode(0);
+      start_item(tr);
+      assert(tr.randomize);
+      tr.op = writed;
+      finish_item(tr);
+    end
+  endtask
+endclass
+
+class read_data extends uvm_sequence#(transaction);
+  `uvm_object_utils(read_data)
+  transaction tr;
+  function new(string name = "read_data"); super.new(name); endfunction
+  virtual task body();
+    repeat(15) begin
+      tr = transaction::type_id::create("tr");
+      tr.addr_c.constraint_mode(1);
+      tr.addr_c_err.constraint_mode(0);
+      start_item(tr);
+      assert(tr.randomize);
+      tr.op = readd;
+      finish_item(tr);
+    end
+  endtask
+endclass
+
+class write_err extends uvm_sequence#(transaction);
+  `uvm_object_utils(write_err)
+  transaction tr;
+  function new(string name = "write_err"); super.new(name); endfunction
+  virtual task body();
+    repeat(15) begin
+      tr = transaction::type_id::create("tr");
+      tr.addr_c_err.constraint_mode(1);
+      tr.addr_c.constraint_mode(0);
+      start_item(tr);
+      assert(tr.randomize);
+      tr.op = writed;
+      finish_item(tr);
+    end
+  endtask
+endclass
+
+class read_err extends uvm_sequence#(transaction);
+  `uvm_object_utils(read_err)
+  transaction tr;
+  function new(string name = "read_err"); super.new(name); endfunction
+  virtual task body();
+    repeat(15) begin
+      tr = transaction::type_id::create("tr");
+      tr.addr_c.constraint_mode(0);
+      tr.addr_c_err.constraint_mode(1);
+      start_item(tr);
+      assert(tr.randomize);
+      tr.op = readd;
+      finish_item(tr);
+    end
+  endtask
+endclass
+
+class reset_dut extends uvm_sequence#(transaction);
+  `uvm_object_utils(reset_dut)
+  transaction tr;
+  function new(string name = "reset_dut"); super.new(name); endfunction
+  virtual task body();
+    repeat(15) begin
+      tr = transaction::type_id::create("tr");
+      tr.addr_c.constraint_mode(1);
+      tr.addr_c_err.constraint_mode(0);
+      start_item(tr);
+      assert(tr.randomize);
+      tr.op = rstdut;
+      finish_item(tr);
+    end
+  endtask
+endclass
+
+class writeb_readb extends uvm_sequence#(transaction);
+  `uvm_object_utils(writeb_readb)
+  transaction tr;
+  function new(string name = "writeb_readb"); super.new(name); endfunction
+  virtual task body();
+    repeat(10) begin
+      tr = transaction::type_id::create("tr");
+      tr.addr_c.constraint_mode(1);
+      tr.addr_c_err.constraint_mode(0);
+      start_item(tr);
+      assert(tr.randomize);
+      tr.op = writed;
+      finish_item(tr);
+    end
+    repeat(10) begin
+      tr = transaction::type_id::create("tr");
+      tr.addr_c.constraint_mode(1);
+      tr.addr_c_err.constraint_mode(0);
+      start_item(tr);
+      assert(tr.randomize);
+      tr.op = readd;
+      finish_item(tr);
+    end
+  endtask
+endclass
+
+//////////////////////// DRIVER ////////////////////////
+class driver extends uvm_driver#(transaction);
+  `uvm_component_utils(driver)
+  transaction tr;
+  virtual spi_i vif;
+
+  function new(string name = "driver", uvm_component parent = null);
+    super.new(name, parent);
+  endfunction
+
+  virtual function void build_phase(uvm_phase phase);
+    super.build_phase(phase);
+    tr = transaction::type_id::create("tr");
+    if (!uvm_config_db#(virtual spi_i)::get(this, "", "vif", vif))
+      `uvm_error("drv", "error to connect the interface");
+  endfunction
+
+  task reset_in();
+    repeat(5) begin
+      vif.rst  <= 1;
+      vif.addr <= 0;
+      vif.din  <= 0;
+      vif.wr   <= 0;
+      `uvm_info("DRV", "Reset has done", UVM_MEDIUM);
+      @(posedge vif.clk);
+    end
+  endtask
+
+  task driver_task();
+    reset_in();
+    forever begin
+      seq_item_port.get_next_item(tr);
+      if (tr.op == rstdut) begin
+        vif.rst <= 1;
+        @(posedge vif.clk);
+      end
+      else if (tr.op == writed) begin
+        vif.addr <= tr.addr;
+        vif.rst  <= 0;
+        vif.wr   <= 1;
+        vif.din  <= tr.din;
+        `uvm_info("DRV", $sformatf("WRITE addr:%0d din:%0d", tr.addr, tr.din), UVM_NONE);
+        @(posedge vif.done);
+      end
+      else if (tr.op == readd) begin
+        vif.addr <= tr.addr;
+        vif.rst  <= 0;
+        vif.wr   <= 0;
+        vif.din  <= 0;
+        `uvm_info("DRV", $sformatf("READ addr:%0d", tr.addr), UVM_NONE);
+        @(posedge vif.done);
+      end
+      seq_item_port.item_done();
+    end
+  endtask
+
+  virtual task run_phase(uvm_phase phase);
+    driver_task();
+  endtask
+endclass
+
+//////////////////////// MONITOR ////////////////////////
+class monitor extends uvm_monitor;
+  `uvm_component_utils(monitor)
+  transaction tr;
+  uvm_analysis_port#(transaction) send;
+  virtual spi_i vif;
+
+  function new(string name = "monitor", uvm_component parent = null);
+    super.new(name, parent);
+  endfunction
+
+  virtual function void build_phase(uvm_phase phase);
+    super.build_phase(phase);
+    send = new("send", this);
+    if (!uvm_config_db#(virtual spi_i)::get(this, "", "vif", vif))
+      `uvm_error("MON", "ERROR OCCURED");
+  endfunction
+
+  virtual task run_phase(uvm_phase phase);
+    forever begin
+      @(posedge vif.clk);
+      tr = transaction::type_id::create("tr");
+      if (vif.rst) begin
+        tr.op = rstdut;
+        send.write(tr);
+      end
+      else if (!vif.rst && vif.wr) begin
+        @(posedge vif.done);
+        tr.op   = writed;
+        tr.addr = vif.addr;
+        tr.din  = vif.din;
+        tr.err  = vif.err;
+        `uvm_info("MON", $sformatf("WRITE addr:%0d din:%0d", tr.addr, tr.din), UVM_NONE);
+        send.write(tr);
+      end
+      else if (!vif.rst && !vif.wr) begin
+        @(posedge vif.done);
+        tr.op   = readd;
+        tr.addr = vif.addr;
+        tr.dout = vif.dout;
+        tr.err  = vif.err;
+        `uvm_info("MON", $sformatf("READ addr:%0d dout:%0d", tr.addr, tr.dout), UVM_NONE);
+        send.write(tr);
+      end
+    end
+  endtask
+endclass
+
+//////////////////////// SCOREBOARD ////////////////////////
+class sco extends uvm_scoreboard;
+  `uvm_component_utils(sco)
+  uvm_analysis_imp#(transaction, sco) recv;
+  bit [7:0] mem[32] = '{default:0};
+  bit [7:0] data_rd;
+
+  function new(string name = "sco", uvm_component parent = null);
+    super.new(name, parent);
+  endfunction
+
+  virtual function void build_phase(uvm_phase phase);
+    super.build_phase(phase);
+    recv = new("recv", this);
+  endfunction
+
+  virtual function void write(transaction tr);
+    if (tr.op == rstdut) begin
+      `uvm_info("SCO", "RESETED", UVM_NONE);
+    end
+    else if (tr.op == writed) begin
+      if (tr.err)
+        `uvm_info("SCO", "SLV ERROR during WRITE", UVM_NONE)
+      else
+        mem[tr.addr] = tr.din;
+    end
+    else if (tr.op == readd) begin
+      if (tr.err)
+        `uvm_info("SCO", "SLV ERROR during READ", UVM_NONE)
+      else begin
+        data_rd = mem[tr.addr];
+        if (tr.dout == data_rd)
+          `uvm_info("SCO", $sformatf("DATA MATCHED addr:%0d data:%0d", tr.addr, tr.dout), UVM_NONE)
+        else
+          `uvm_info("SCO", $sformatf("TEST FAILED addr:%0d got:%0d exp:%0d", tr.addr, tr.dout, data_rd), UVM_NONE)
+      end
+    end
+  endfunction
+endclass
+////////////////////////////////////////////////////////////////////////
+          class agent extends uvm_agent;
+            `uvm_component_utils(agent)
+            spi_config spi;
+            uvm_sequencer#(transaction)seq;
+            driver d;
+            monitor m;
+            function new(string name="agent",uvm_component parent=null);
+              super.new(name,parent);
+            endfunction
+            virtual function void build_phase(uvm_phase phase);
+              super.build_phase(phase);
+              spi=spi_config::type_id::create("spi",this);
+              m=monitor::type_id::create("m",this);
+              if (spi.is_active==UVM_ACTIVE)begin
+                d=driver::type_id::create("d");
+                seq=uvm_sequencer#(transaction)::type_id::create("seq");
+              end
+            endfunction
+            virtual function void connect_phase(uvm_phase phase);
+              super.connect_phase(phase);
+              if(spi.is_active==UVM_ACTIVE)begin
+                d.seq_item_port.connect(seq.seq_item_export);
+              end
+            endfunction
+          endclass
+        ///////////////////////////////////////////////////////////////
+        class env extends uvm_env;
+          `uvm_component_utils(env);
+          sco s;
+          agent a;
+          function new(string path="env",uvm_component parent =null);
+            super.new(path,null);
+          endfunction
+          virtual function void build_phase(uvm_phase phase);
+            super.build_phase(phase);
+            a=agent::type_id::create("a",this);
+            s=sco::type_id::create("s",this);
+          endfunction
+          virtual function void connect_phase(uvm_phase phase);
+            super.connect_phase(phase);
+            a.m.send.connect(s.recv);
+          endfunction
+        endclass
+        /////////////////////////////////////////////////////////////////
+        class test extends uvm_test;
+          `uvm_component_utils(test)
+          function new(string name="test",uvm_component parent=null);
+            super.new(test,parent);
+          endfunction
+          env e;
+           write_data wdata;
+           read_data rdata;
+           write_err wee;
+          read_err ree;
+           reset_dut rstdut;
+          writeb_readb wrdata;
+          virtual function void build_phase(uvm_phase phase);
+            super.build_phase(phase);
+            e=env::type_id::create("e",this);
+            wdata=write_data::type_id::create("wdata");
+            rdata=read_data::type_id::create("rdata");
+            wee=write_err::type_id::create("wee");
+            ree=read_err::type_id::create("ree");
+            wee=write_err::type_id::create("wee");
+            rstdut=reset_dut::type_id::create("rstdut");
+            wrdata=writeb_readb::type_id::create("wrdata");
+          endfunction
+          virtual task run_phase(uvm_phase phase);
+            phase.raise_objection(this);
+            wrdata.start(e.a.seq);
+            #20;
+            phase.drop_objection(this);
+            
+          endtask
+          
+        endclass
+        ///////////////////////
+        module tb;
+          spi_i vif();
+          top dut(.wr(vif.wr),.clk(vif.clk),.addr(vif.addr),.din(vif.din),.dout(vif.dout),.done(vif.done),.err(vif.err));
+          initial
+            begin
+              vif.clk<=0;
+            end
+          always #10 vif.clk=~vif.clk;
+          initial
+            begin
+              uvm_config_db#(virtual spi_i)::set(null,"*","vif",vif);
+              run_test("test");
+            end
+          initial
+            begin
+              $dumpfile("dump.vcd");
+              $dumpvars();
+            end
+          
+        endmodule
+        
+        
